@@ -10,7 +10,8 @@ LANE_CHANGE_TIME_MAX = 10.
 LANE_CHANGE_START_TIME = 0.5
 
 class DesireHelper:
-  def __init__(self):
+  def __init__(self, nudge_torque: float | None = None):
+    self.nudge_torque = nudge_torque
     self.lane_change_state = LaneChangeState.off
     self.lane_change_direction = LaneChangeDirection.none
     self.lane_change_timer = 0.0
@@ -29,8 +30,9 @@ class DesireHelper:
     below_lane_change_speed = v_ego < LANE_CHANGE_SPEED_MIN
 
     # only count steering presses that start after engaging
-    self.steering_pressed = lateral_active and carstate.steeringPressed and (self.steering_pressed or not self.prev_steering_pressed)
-    self.prev_steering_pressed = carstate.steeringPressed
+    steering_pressed = carstate.steeringPressed or (self.nudge_torque is not None and abs(carstate.steeringTorque) > self.nudge_torque)
+    self.steering_pressed = lateral_active and steering_pressed and (self.steering_pressed or not self.prev_steering_pressed)
+    self.prev_steering_pressed = steering_pressed
 
     if not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX:
       self.lane_change_state = LaneChangeState.off
