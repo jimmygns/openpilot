@@ -4,7 +4,7 @@ import threading
 import time
 import requests
 
-from openpilot.common.api import api_get
+from openpilot.common.api import API_HOST, api_get
 from openpilot.common.hardware import PC
 from openpilot.common.hardware.hw import Paths
 from openpilot.common.params import Params
@@ -44,6 +44,8 @@ class Notifications:
     return path
 
   def _fetch_notifications(self) -> None:
+    if not API_HOST:
+      return
     dongle_id = self._params.get("DongleId")
     if not dongle_id or dongle_id == UNREGISTERED_DONGLE_ID:
       return
@@ -86,6 +88,8 @@ class Notifications:
         time.sleep(self.SLEEP_INTERVAL)
 
   def start(self) -> None:
+    if not API_HOST:
+      return
     if self._thread and self._thread.is_alive():
       return
     self._thread = threading.Thread(target=self._worker_thread, daemon=True)
