@@ -6,6 +6,7 @@ import threading
 import openpilot.cereal.messaging as messaging
 
 from openpilot.cereal import log
+from opendbc.car.honda.values import HondaFlags
 from opendbc.car.structs import car
 from openpilot.cereal.visionipc import VisionStreamType
 from msgq.visionipc import VisionIpcClient
@@ -44,6 +45,11 @@ AlertLevel = log.DriverMonitoringState.AlertLevel
 MonitoringPolicy = log.DriverMonitoringState.MonitoringPolicy
 
 IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
+
+
+def suppress_steer_saturated_alert(CP) -> bool:
+  # An angle-mode Honda reaches full authority routinely, so "steer saturated" is noise there.
+  return CP.brand == "honda" and bool(CP.flags & HondaFlags.MEPS_ANGLE_MODE)
 
 
 class SelfdriveD:
@@ -444,7 +450,7 @@ class SelfdriveD:
       undershooting = abs(desired_lateral_accel) / abs(1e-3 + actual_lateral_accel) > 1.2
       turning = abs(desired_lateral_accel) > 1.0
       # TODO: lac.saturated includes speed and other checks, should be pulled out
-      if undershooting and turning and lac.saturated:
+      if undershooting and turning and lac.saturated and not suppress_steer_saturated_alert(self.CP):
         self.events.add(EventName.steerSaturated)
 
     # Check for FCW

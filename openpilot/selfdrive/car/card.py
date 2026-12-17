@@ -21,6 +21,7 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
+from openpilot.selfdrive.car.honda_eps import attach_honda_eps_controller, create_honda_fault_publisher, prepare_honda_angle_mode
 
 REPLAY = "REPLAY" in os.environ
 
@@ -99,7 +100,8 @@ class Car:
         with car.CarParams.from_bytes(cached_params_raw) as _cached_params:
           cached_params = _cached_params
 
-      self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params)
+      self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params,
+                        prepare_cp=lambda cp: prepare_honda_angle_mode(cp, self.params))
       self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP)
       self.CP = self.CI.CP
 
@@ -109,6 +111,9 @@ class Car:
       assert RI is not None
       self.CI, self.CP = CI, CI.CP
       self.RI = RI
+
+    attach_honda_eps_controller(self.CI, self.params)
+    self.honda_eps_fault_text = create_honda_fault_publisher(self.CP)
 
     # the opendbc fork's CarInterface.apply takes modelV2 for cars that render it; stock opendbc does not
     self._apply_takes_model = 'model' in inspect.signature(self.CI.apply).parameters
@@ -170,6 +175,10 @@ class Car:
 
     # Update carState from CAN
     CS = self.CI.update(can_list)
+    if self.honda_eps_fault_text is not None:
+      eps_cal_status = getattr(self.CI.CS, 'eps_cal_status', None)
+      if eps_cal_status is not None:
+        self.honda_eps_fault_text.update(eps_cal_status, getattr(self.CI.CS, 'linear_angle', None))
 
     # Update radar tracks from CAN
     RD: structs.RadarDataT | None = self.RI.update(can_list)
