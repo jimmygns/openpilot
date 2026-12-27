@@ -75,8 +75,19 @@ class ModifiedEpsPreferences:
     self.follow_car = bool(follow_car)
     self.value = read_modified_eps_settings(params, self.follow_car)
     self.read_ns = clock()
+    self.background = False
+
+  def refresh_settings(self, force: bool = True) -> None:
+    """card's settings thread: from the first call on, the control loop only uses the last value and never reads disk."""
+    self.background = True
+    now = self.clock()
+    if force or now - self.read_ns >= REFRESH_NS:
+      self.value = read_modified_eps_settings(self.params, self.follow_car)
+      self.read_ns = now
 
   def current(self) -> ModifiedEpsSettings:
+    if self.background:
+      return self.value
     now = self.clock()
     if now - self.read_ns >= REFRESH_NS:
       self.value = read_modified_eps_settings(self.params, self.follow_car)
@@ -89,6 +100,13 @@ def attach_honda_eps_controller(CI, params) -> None:
   cp = getattr(CI, "CP", None)
   if controller is not None and cp is not None and cp.brand == "honda" and getattr(controller, "angle_sender", None) is not None:
     controller.modified_eps_settings = ModifiedEpsPreferences(params, follow_car=str(cp.carFingerprint) == "HONDA_ACCORD")
+
+
+def refresh_honda_eps_settings(CI) -> None:
+  controller = getattr(CI, "CC", None)
+  source = getattr(controller, "modified_eps_settings", None)
+  if source is not None:
+    source.refresh_settings(force=False)
 
 
 def create_honda_fault_publisher(CP) -> FaultTextPublisher | None:

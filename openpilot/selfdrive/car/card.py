@@ -21,7 +21,12 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
-from openpilot.selfdrive.car.honda_eps import attach_honda_eps_controller, create_honda_fault_publisher, prepare_honda_angle_mode
+from openpilot.selfdrive.car.honda_eps import (
+  attach_honda_eps_controller,
+  create_honda_fault_publisher,
+  prepare_honda_angle_mode,
+  refresh_honda_eps_settings,
+)
 
 REPLAY = "REPLAY" in os.environ
 
@@ -272,6 +277,7 @@ class Car:
     while not evt.is_set():
       self.is_metric = self.params.get_bool("IsMetric")
       self.initial_cruise_speed = self.params.get("InitialCruiseSpeedKph", return_default=True)
+      refresh_honda_eps_settings(self.CI)
       time.sleep(0.1)
 
   def card_thread(self):

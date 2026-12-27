@@ -1,3 +1,4 @@
+import threading
 from types import SimpleNamespace
 
 from opendbc.car import gen_empty_fingerprint
@@ -13,6 +14,7 @@ from openpilot.selfdrive.car.honda_eps import (
   create_honda_fault_publisher,
   prepare_honda_angle_mode,
   read_modified_eps_settings,
+  refresh_honda_eps_settings,
 )
 
 ANGLE = car.CarParams.SteerControlType.angle
@@ -113,3 +115,65 @@ def test_attach_controller_and_fault_publisher():
 
   cp_stock = _honda_cp(CAR.HONDA_ACCORD, b"39990-TVA-A160\x00\x00")
   assert create_honda_fault_publisher(cp_stock) is None
+
+
+def test_background_refresh_prevents_control_loop_reads():
+  params = FakeParams({"HondaMinSteerSpeed": 1, "HondaEpsAngleRateLimit": 170})
+  now = [0]
+  prefs = ModifiedEpsPreferences(params, clock=lambda: now[0], follow_car=False)
+  assert prefs.current().min_steer_speed_mph == 1
+
+  # First throttled refresh marks background mode without redundant disk read before REFRESH_NS
+  reads = [0]
+  orig_get = params.get
+
+  def counting_get(key, return_default=False):
+    reads[0] += 1
+    return orig_get(key, return_default=return_default)
+
+  params.get = counting_get
+  params.values["HondaMinSteerSpeed"] = 5
+  now[0] = REFRESH_NS - 1
+  prefs.refresh_settings(force=False)
+  assert prefs.background is True
+  assert reads[0] == 0
+  assert prefs.current().min_steer_speed_mph == 1
+
+  # Once REFRESH_NS elapses, background refresh picks up the new value
+  now[0] = REFRESH_NS
+  prefs.refresh_settings(force=False)
+  assert reads[0] > 0
+  assert prefs.current().min_steer_speed_mph == 5
+
+  # Control loop never touches params.get again regardless of elapsed time
+  def forbidden(*_, **__):
+    raise AssertionError("control loop read params from disk")
+
+  params.get = forbidden
+  for t in range(REFRESH_NS, 6 * REFRESH_NS, REFRESH_NS // 4):
+    now[0] = t
+    assert prefs.current().min_steer_speed_mph == 5
+
+
+def test_refresh_honda_eps_settings_and_card_params_thread(monkeypatch):
+  from openpilot.selfdrive.car import card
+
+  # Safe no-ops when controller or modified_eps_settings is absent
+  refresh_honda_eps_settings(None)
+  refresh_honda_eps_settings(SimpleNamespace(CC=None))
+  refresh_honda_eps_settings(SimpleNamespace(CC=SimpleNamespace()))
+
+  calls = []
+  ci = SimpleNamespace(CC=SimpleNamespace(modified_eps_settings=SimpleNamespace(refresh_settings=lambda force=True: calls.append(force))))
+  refresh_honda_eps_settings(ci)
+  assert calls == [False]
+
+  stop = threading.Event()
+  refreshed = []
+  instance = card.Car.__new__(card.Car)
+  instance.params = SimpleNamespace(get_bool=lambda _: False, get=lambda *_, **__: 40)
+  instance.CI = ci
+  monkeypatch.setattr(card, "refresh_honda_eps_settings", lambda target: refreshed.append(target))
+  monkeypatch.setattr(card.time, "sleep", lambda _: stop.set())
+  instance.params_thread(stop)
+  assert refreshed == [ci]
